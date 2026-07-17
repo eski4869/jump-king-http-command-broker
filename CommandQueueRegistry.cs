@@ -57,5 +57,12 @@ namespace JumpKingHttpCommandBroker
                 ? queue.Count
                 : -1;
         }
+
+        public string[] GetTargets()
+        {
+            var targets = new List<string>(_queues.Keys);
+            targets.Sort(StringComparer.OrdinalIgnoreCase);
+            return targets.ToArray();
+        }
     }
 }

@@ -101,6 +101,12 @@ namespace JumpKingHttpCommandBroker
 
         private void HandleRequest(HttpListenerContext context)
         {
+            if (IsTargetsPath(context.Request.Url))
+            {
+                WriteText(context.Response, 200, string.Join("\n", _registry.GetTargets()));
+                return;
+            }
+
             if (!IsCommandPath(context.Request.Url))
             {
                 WriteText(context.Response, 404, "not found");
@@ -129,6 +135,12 @@ namespace JumpKingHttpCommandBroker
         {
             return url != null &&
                 string.Equals(url.AbsolutePath, "/command", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsTargetsPath(Uri url)
+        {
+            return url != null &&
+                string.Equals(url.AbsolutePath, "/targets", StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool TryReadCommand(HttpListenerRequest request, out string target, out string command)
