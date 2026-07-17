@@ -109,15 +109,35 @@ A target mod is responsible for:
 
 The broker must not know target-specific behavior.
 
+For the general case, a target mod should dequeue one command only when it is ready to start a new command.
+
 ```csharp
-while (CommandQueueRegistry.Instance.TryDequeue("super_saiyan", out string command))
+private string _currentCommand;
+
+public void Update()
 {
-    if (command == "activate")
+    if (_currentCommand == null &&
+        CommandQueueRegistry.Instance.TryDequeue("super_saiyan", out string command))
     {
-        Activate();
+        _currentCommand = command;
+        StartCommand(command);
+    }
+
+    if (_currentCommand != null)
+    {
+        UpdateCurrentCommandOneFrame();
+
+        if (IsCurrentCommandFinished())
+        {
+            _currentCommand = null;
+        }
     }
 }
 ```
+
+This keeps long-running commands, such as frame-based input macros, from starting multiple queued commands in the same frame.
+
+A mod may drain multiple commands in one frame only when each command is a small immediate trigger and the mod explicitly wants that behavior.
 
 ## Broker Responsibilities
 
