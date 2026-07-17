@@ -57,3 +57,5 @@ public void Update()
 ```
 
 The broker does not know effect duration, activation mode, or mod-specific payloads. Those details stay inside each target mod.
+
+See [Jump King HTTP Command Broker Protocol](COMMAND_BROKER_PROTOCOL.md) for the command delivery protocol.
