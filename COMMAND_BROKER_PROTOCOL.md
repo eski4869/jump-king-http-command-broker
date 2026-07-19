@@ -147,7 +147,7 @@ The HTTP thread must never call Jump King gameplay code or a target mod state pr
 ## Lifecycle
 
 ```text
-BeforeLevelLoad / OnLevelStart:
+BeforeLevelLoad:
   start broker once
 
 ProcessExit:
