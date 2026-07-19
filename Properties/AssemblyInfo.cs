@@ -2,7 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 
 [assembly: AssemblyTitle("JumpKingHttpCommandBroker")]
-[assembly: AssemblyDescription("Local HTTP command broker for Jump King mods")]
+[assembly: AssemblyDescription("Local HTTP command and state broker for Jump King mods")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("Eski")]
 [assembly: AssemblyProduct("JumpKingHttpCommandBroker")]
@@ -14,5 +14,5 @@ using System.Runtime.InteropServices;
 
 [assembly: Guid("7c2b8e14-b10f-47dd-8e62-88702fa8e16b")]
 
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]

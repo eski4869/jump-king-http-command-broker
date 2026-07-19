@@ -46,6 +46,7 @@
     <Compile Include="CommandQueueRegistry.cs" />
     <Compile Include="LocalCommandHttpServer.cs" />
     <Compile Include="ModEntry.cs" />
+    <Compile Include="StateSnapshotRegistry.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

@@ -2,175 +2,147 @@
 
 ## Purpose
 
-This protocol defines how external tools and Jump King mods communicate through `JumpKingHttpCommandBroker`.
+This protocol defines bidirectional communication between local external tools and Jump King mods through `JumpKingHttpCommandBroker`.
 
-The broker receives local HTTP commands and routes them to registered mod targets. The broker does not know or execute any game-specific behavior.
-
-## Overview
-
-An external tool, such as Streamer.bot, sends an HTTP request to the broker.
-
-The broker reads:
-
-- `target`
-- `command`
-
-Then the broker enqueues the command into the queue registered for that target.
-
-Each mod registers its own target name and consumes commands from its queue during its own update loop.
-
-## Sequence
-
-```mermaid
-sequenceDiagram
-    participant External as Streamer.bot / Local Tool
-    participant Broker as JumpKingHttpCommandBroker
-    participant Registry as CommandQueueRegistry
-    participant Mod as Target Mod
-
-    Mod->>Registry: Register("super_saiyan")
-    External->>Broker: GET /command?target=super_saiyan&command=activate
-    Broker->>Registry: Enqueue("super_saiyan", "activate")
-    Registry-->>Broker: accepted
-    Broker-->>External: 202 queued
-    Mod->>Registry: TryDequeue("super_saiyan")
-    Registry-->>Mod: "activate"
-    Mod->>Mod: Execute activate
+```text
+External tool -> command queue -> target mod
+External tool <- state snapshot <- target mod
 ```
+
+The broker routes data but does not know or execute target-specific behavior.
 
 ## Target Registration
 
-A target mod must register its target name before it can receive commands.
+Each mod registers its logical target name before receiving commands or publishing state.
 
 ```csharp
 CommandQueueRegistry.Instance.Register("super_saiyan");
 ```
 
-The target name is the logical address of the mod.
-
 Examples:
 
 ```text
 super_saiyan
-screen_shake
-low_gravity
+radio_control
+emote
 ```
 
-## Command Delivery
+An unregistered target cannot receive commands or publish state.
 
-The broker only accepts commands for registered targets.
+## Command Flow
 
-If a request is sent to an unknown target, the broker returns:
+```mermaid
+sequenceDiagram
+    participant External as Streamer.bot / Local Tool
+    participant Broker as HTTP Broker
+    participant Queue as CommandQueueRegistry
+    participant Mod as Target Mod
 
-```text
-HTTP 400 unknown target
+    Mod->>Queue: Register("super_saiyan")
+    External->>Broker: GET /command?target=super_saiyan&command=activate
+    Broker->>Queue: Enqueue("super_saiyan", "activate")
+    Queue-->>Broker: accepted
+    Broker-->>External: 202 queued
+    Mod->>Queue: TryDequeue("super_saiyan")
+    Queue-->>Mod: "activate"
+    Mod->>Mod: Execute command on game thread
 ```
 
-This prevents typo commands or commands for unloaded mods from being silently accepted.
+The `202 queued` response means that the command was accepted. It does not mean that execution has finished.
 
-## HTTP API
-
-### GET
+### Command Endpoint
 
 ```text
 GET http://127.0.0.1:8081/command?target=super_saiyan&command=activate
 ```
 
-### POST
+The broker rejects commands for unregistered targets.
 
-```text
-POST http://127.0.0.1:8081/command
-Content-Type: application/json
+## State Flow
 
-{
-  "target": "super_saiyan",
-  "command": "activate"
-}
+```mermaid
+sequenceDiagram
+    participant External as Streamer.bot / Local Tool
+    participant Broker as HTTP Broker
+    participant State as StateSnapshotRegistry
+    participant Mod as Target Mod
+
+    Mod->>State: Publish("super_saiyan", json)
+    External->>Broker: GET /states?target=super_saiyan
+    Broker->>State: TryGet("super_saiyan")
+    State-->>Broker: latest JSON snapshot
+    Broker-->>External: 200 application/json
 ```
 
-## Responses
+A state is the latest immutable JSON snapshot for one target. It is not a history or event queue.
 
-| Status | Body | Meaning |
-| --- | --- | --- |
-| `202` | `queued` | The command was accepted and queued. |
-| `400` | `bad request` | The request did not contain a valid target or command. |
-| `400` | `unknown target` | The target has not been registered by any loaded mod. |
-| `404` | `not found` | The path is not supported. |
+The target mod owns:
 
-## Target Mod Responsibilities
+- the JSON field names
+- the meaning of each value
+- when a new snapshot is published
+- when the snapshot is cleared
 
-A target mod is responsible for:
+The broker stores and returns the JSON without interpreting it.
 
-- registering its target name
-- polling its queue from the game thread
-- interpreting command strings
-- executing game behavior
-- reading its own settings
-
-The broker must not know target-specific behavior.
-
-For the general case, a target mod should dequeue one command only when it is ready to start a new command.
+### Publish State
 
 ```csharp
-private string _currentCommand;
+StateSnapshotRegistry.Instance.Publish(
+    "super_saiyan",
+    "{\"aura_active\":true,\"kamehameha_active\":false}"
+);
+```
 
-public void Update()
+State must be published from the game thread. Publish only when the exposed state changes or at a frequency intentionally chosen by the target mod.
+
+### Read All States
+
+```text
+GET http://127.0.0.1:8081/states
+```
+
+```json
 {
-    if (_currentCommand == null &&
-        CommandQueueRegistry.Instance.TryDequeue("super_saiyan", out string command))
-    {
-        _currentCommand = command;
-        StartCommand(command);
-    }
-
-    if (_currentCommand != null)
-    {
-        UpdateCurrentCommandOneFrame();
-
-        if (IsCurrentCommandFinished())
-        {
-            _currentCommand = null;
-        }
-    }
+  "super_saiyan": {
+    "aura_active": true,
+    "kamehameha_active": false
+  }
 }
 ```
 
-This keeps long-running commands, such as frame-based input macros, from starting multiple queued commands in the same frame.
+Only targets with published states are included.
 
-A mod may drain multiple commands in one frame only when each command is a small immediate trigger and the mod explicitly wants that behavior.
+### Read One State
 
-## Broker Responsibilities
+```text
+GET http://127.0.0.1:8081/states?target=super_saiyan
+```
 
-The broker is responsible for:
+The response body is the target's JSON object without an additional wrapper.
 
-- starting one local HTTP server
-- accepting requests from `127.0.0.1`
-- parsing `target` and `command`
-- rejecting unknown targets
-- enqueueing commands
-- stopping the HTTP server when Jump King exits
-
-The broker must not:
-
-- call Jump King gameplay code from the HTTP thread
-- know command-specific behavior
-- know target mod settings
-- create target queues implicitly
-- execute commands directly
-
-## Threading Rule
-
-HTTP requests are handled on the broker thread.
-
-Game behavior must run on the Jump King game thread.
+## Threading Rules
 
 ```text
 HTTP thread:
-  enqueue only
+  enqueue commands
+  read stored state snapshots
 
 Game thread:
-  dequeue and execute
+  dequeue and execute commands
+  create and publish state snapshots
 ```
+
+The HTTP thread must never call Jump King gameplay code or a target mod state provider.
+
+## Endpoint Summary
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /command?target=...&command=...` | Queue one command. |
+| `GET /targets` | Return registered target names as text. |
+| `GET /states` | Return all published states as JSON. |
+| `GET /states?target=...` | Return one published state as JSON. |
 
 ## Lifecycle
 
@@ -182,18 +154,4 @@ ProcessExit:
   stop broker once
 ```
 
-## Current Targets
-
-The current Super Saiyan integration uses the target:
-
-```text
-super_saiyan
-```
-
-Supported commands:
-
-```text
-activate
-kamehameha
-deactivate
-```
+Command queues and state snapshots live for the Jump King process lifetime.

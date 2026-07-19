@@ -58,6 +58,11 @@ namespace JumpKingHttpCommandBroker
                 : -1;
         }
 
+        public bool IsRegistered(string target)
+        {
+            return !string.IsNullOrWhiteSpace(target) && _queues.ContainsKey(target);
+        }
+
         public string[] GetTargets()
         {
             var targets = new List<string>(_queues.Keys);
