@@ -10,7 +10,7 @@ The HTTP server never executes game-specific behavior. Commands are queued for m
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /command?target=...&command=...` | Queue a command for a registered target. |
+| `GET /command?target=...&command=...&user=...` | Queue a command for a registered target. `user` is optional. |
 | `GET /targets` | List registered targets. |
 | `GET /states` | Return all published states as JSON. |
 | `GET /states?target=...` | Return the latest state for one target. |
@@ -21,6 +21,12 @@ All responses include `Cache-Control: no-store`.
 
 ```text
 http://127.0.0.1:8081/command?target=super_saiyan&command=activate
+```
+
+The optional `user` value is delivered without interpretation:
+
+```text
+http://127.0.0.1:8081/command?target=radio_control&user=alice&command=jr35
 ```
 
 ### Read All States
@@ -92,6 +98,18 @@ public void Update()
     {
         StartCommand(command);
     }
+}
+```
+
+Targets that need the optional user value can use the compatible overload:
+
+```csharp
+string user;
+string command;
+
+if (CommandQueueRegistry.Instance.TryDequeue(Target, out user, out command))
+{
+    RouteCommand(user, command);
 }
 ```
 
