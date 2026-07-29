@@ -137,15 +137,16 @@ namespace JumpKingHttpCommandBroker
             }
 
             string target;
+            string user;
             string command;
 
-            if (!TryReadCommand(context.Request, out target, out command))
+            if (!TryReadCommand(context.Request, out target, out user, out command))
             {
                 WriteText(context.Response, 400, "bad request");
                 return;
             }
 
-            if (!_registry.Enqueue(target, command))
+            if (!_registry.Enqueue(target, user, command))
             {
                 WriteText(context.Response, 400, "unknown target");
                 return;
@@ -204,9 +205,15 @@ namespace JumpKingHttpCommandBroker
                 string.Equals(url.AbsolutePath, "/states", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool TryReadCommand(HttpListenerRequest request, out string target, out string command)
+        private static bool TryReadCommand(
+            HttpListenerRequest request,
+            out string target,
+            out string user,
+            out string command
+        )
         {
             target = request.QueryString["target"];
+            user = request.QueryString["user"];
             command = request.QueryString["command"];
             return !string.IsNullOrWhiteSpace(target) && !string.IsNullOrWhiteSpace(command);
         }

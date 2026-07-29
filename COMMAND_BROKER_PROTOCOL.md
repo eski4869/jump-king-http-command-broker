@@ -39,12 +39,12 @@ sequenceDiagram
     participant Mod as Target Mod
 
     Mod->>Queue: Register("super_saiyan")
-    External->>Broker: GET /command?target=super_saiyan&command=activate
-    Broker->>Queue: Enqueue("super_saiyan", "activate")
+    External->>Broker: GET /command?target=super_saiyan&command=activate&user=alice
+    Broker->>Queue: Enqueue("super_saiyan", "alice", "activate")
     Queue-->>Broker: accepted
     Broker-->>External: 202 queued
     Mod->>Queue: TryDequeue("super_saiyan")
-    Queue-->>Mod: "activate"
+    Queue-->>Mod: user="alice", command="activate"
     Mod->>Mod: Execute command on game thread
 ```
 
@@ -55,6 +55,16 @@ The `202 queued` response means that the command was accepted. It does not mean 
 ```text
 GET http://127.0.0.1:8081/command?target=super_saiyan&command=activate
 ```
+
+`user` is optional. The broker transports it as an opaque string and does not
+interpret identities or permissions.
+
+```text
+GET http://127.0.0.1:8081/command?target=radio_control&user=alice&command=jr35
+```
+
+Existing consumers can continue to dequeue only the command. Consumers that
+need the user value use the three-argument overload.
 
 The broker rejects commands for unregistered targets.
 
@@ -139,7 +149,7 @@ The HTTP thread must never call Jump King gameplay code or a target mod state pr
 
 | Endpoint | Result |
 | --- | --- |
-| `GET /command?target=...&command=...` | Queue one command. |
+| `GET /command?target=...&command=...&user=...` | Queue one command. `user` is optional. |
 | `GET /targets` | Return registered target names as text. |
 | `GET /states` | Return all published states as JSON. |
 | `GET /states?target=...` | Return one published state as JSON. |
