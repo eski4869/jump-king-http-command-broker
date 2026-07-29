@@ -1,167 +1,116 @@
 # Jump King HTTP Command Broker Protocol
 
-## Purpose
+## Boundary
 
-This protocol defines bidirectional communication between local external tools and Jump King mods through `JumpKingHttpCommandBroker`.
+The broker owns:
 
-```text
-External tool -> command queue -> target mod
-External tool <- state snapshot <- target mod
-```
+- loopback HTTP transport
+- explicit target registration
+- one FIFO queue per target
+- immutable parameter copies
+- HTTP status responses
+- target-owned JSON state providers
 
-The broker routes data but does not know or execute target-specific behavior.
+The broker does not own:
 
-## Target Registration
+- command names
+- users or player selection
+- keys, durations, permissions, or validation
+- game behavior
+- target-specific parameter schemas
 
-Each mod registers its logical target name before receiving commands or publishing state.
+Only `target` is reserved by the transport. Every other query parameter belongs to the target mod.
 
-```csharp
-CommandQueueRegistry.Instance.Register("super_saiyan");
-```
-
-Examples:
-
-```text
-super_saiyan
-radio_control
-emote
-```
-
-An unregistered target cannot receive commands or publish state.
-
-## Command Flow
-
-```mermaid
-sequenceDiagram
-    participant External as Streamer.bot / Local Tool
-    participant Broker as HTTP Broker
-    participant Queue as CommandQueueRegistry
-    participant Mod as Target Mod
-
-    Mod->>Queue: Register("super_saiyan")
-    External->>Broker: GET /command?target=super_saiyan&command=activate&user=alice
-    Broker->>Queue: Enqueue("super_saiyan", "alice", "activate")
-    Queue-->>Broker: accepted
-    Broker-->>External: 202 queued
-    Mod->>Queue: TryDequeue("super_saiyan")
-    Queue-->>Mod: user="alice", command="activate"
-    Mod->>Mod: Execute command on game thread
-```
-
-The `202 queued` response means that the command was accepted. It does not mean that execution has finished.
-
-### Command Endpoint
-
-```text
-GET http://127.0.0.1:8081/command?target=super_saiyan&command=activate
-```
-
-`user` is optional. The broker transports it as an opaque string and does not
-interpret identities or permissions.
-
-```text
-GET http://127.0.0.1:8081/command?target=radio_control&user=alice&command=jr35
-```
-
-Existing consumers can continue to dequeue only the command. Consumers that
-need the user value use the three-argument overload.
-
-The broker rejects commands for unregistered targets.
-
-## State Flow
-
-```mermaid
-sequenceDiagram
-    participant External as Streamer.bot / Local Tool
-    participant Broker as HTTP Broker
-    participant State as StateSnapshotRegistry
-    participant Mod as Target Mod
-
-    Mod->>State: Publish("super_saiyan", json)
-    External->>Broker: GET /states?target=super_saiyan
-    Broker->>State: TryGet("super_saiyan")
-    State-->>Broker: latest JSON snapshot
-    Broker-->>External: 200 application/json
-```
-
-A state is the latest immutable JSON snapshot for one target. It is not a history or event queue.
-
-The target mod owns:
-
-- the JSON field names
-- the meaning of each value
-- when a new snapshot is published
-- when the snapshot is cleared
-
-The broker stores and returns the JSON without interpreting it.
-
-### Publish State
+## Command Contract
 
 ```csharp
-StateSnapshotRegistry.Instance.Publish(
-    "super_saiyan",
-    "{\"aura_active\":true,\"kamehameha_active\":false}"
+bool Register(string target);
+
+bool Enqueue(
+    string target,
+    IReadOnlyDictionary<string, string> parameters
+);
+
+bool TryDequeue(
+    string target,
+    out IReadOnlyDictionary<string, string> parameters
 );
 ```
 
-State must be published from the game thread. Publish only when the exposed state changes or at a frequency intentionally chosen by the target mod.
+The parameter dictionary is case-insensitive and immutable. A registered target receives requests in FIFO order. Queues for different targets are independent.
 
-### Read All States
+```mermaid
+sequenceDiagram
+    participant External as External tool
+    participant HTTP as HTTP thread
+    participant Queue as Target queue
+    participant Mod as Target mod / game thread
 
-```text
-GET http://127.0.0.1:8081/states
+    Mod->>Queue: Register("radio_control")
+    External->>HTTP: GET /command?target=radio_control&user=alice&command=jr35
+    HTTP->>Queue: Enqueue(target, parameter copy)
+    Queue-->>HTTP: accepted
+    HTTP-->>External: 202 queued
+    Mod->>Queue: TryDequeue(target)
+    Queue-->>Mod: { user: alice, command: jr35 }
+    Mod->>Mod: validate, resolve player, start work
 ```
 
-```json
-{
-  "super_saiyan": {
-    "aura_active": true,
-    "kamehameha_active": false
-  }
-}
+`202 queued` means accepted by the target queue. It does not mean execution has completed.
+
+## Target Responsibilities
+
+A target mod must:
+
+1. Register its target during initialization.
+2. Dequeue only on the game thread.
+3. Read and validate its own parameters.
+4. Resolve `user` or other routing data through its own optional integrations.
+5. Keep multi-frame work in target-owned runtime state.
+6. Choose deliberately whether to start one or multiple queued requests per frame.
+
+The common default is one dequeue per frame. Already-running work for separate `PlayerEntity` instances may continue in parallel.
+
+## State Contract
+
+`StateProviderRegistry` maps a target to a target-owned JSON provider. The broker does not store feature state.
+
+```csharp
+StateProviderRegistry.Instance.Register(target, GetStateJson);
+StateProviderRegistry.Instance.TryGet(target, out json);
 ```
 
-Only targets with published states are included.
-
-### Read One State
-
-```text
-GET http://127.0.0.1:8081/states?target=super_saiyan
-```
-
-The response body is the target's JSON object without an additional wrapper.
-
-## Threading Rules
-
-```text
-HTTP thread:
-  enqueue commands
-  read stored state snapshots
-
-Game thread:
-  dequeue and execute commands
-  create and publish state snapshots
-```
-
-The HTTP thread must never call Jump King gameplay code or a target mod state provider.
+The target owns the JSON schema. The HTTP thread invokes the provider, so the provider must only serialize thread-safe state and must not access Jump King gameplay APIs.
 
 ## Endpoint Summary
 
 | Endpoint | Result |
 | --- | --- |
-| `GET /command?target=...&command=...&user=...` | Queue one command. `user` is optional. |
+| `GET /command?target=...&...` | Queue one immutable parameter dictionary. |
 | `GET /targets` | Return registered target names as text. |
-| `GET /states` | Return all published states as JSON. |
-| `GET /states?target=...` | Return one published state as JSON. |
+| `GET /states` | Invoke all registered state providers and return JSON. |
+| `GET /states?target=...` | Invoke one registered state provider and return JSON. |
+
+## Threading
+
+```text
+HTTP thread:
+  parse query -> copy parameters -> enqueue
+  invoke thread-safe state providers
+
+Game thread:
+  dequeue -> validate -> resolve target player -> update target-owned work
+  update target-owned runtime state
+```
 
 ## Lifecycle
 
 ```text
-BeforeLevelLoad:
-  start broker once
+BeforeLevelLoad / OnLevelStart:
+  Start once
 
 ProcessExit:
-  stop broker once
+  Stop once
 ```
 
-Command queues and state snapshots live for the Jump King process lifetime.
+Command queues and state-provider registrations live for the Jump King process lifetime.

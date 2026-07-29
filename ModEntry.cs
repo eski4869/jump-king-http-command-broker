@@ -16,6 +16,12 @@ namespace JumpKingHttpCommandBroker
             StartServer();
         }
 
+        [OnLevelStart]
+        public static void OnLevelStart()
+        {
+            StartServer();
+        }
+
         private static void StartServer()
         {
             if (_server == null)
