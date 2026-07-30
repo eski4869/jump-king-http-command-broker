@@ -9,7 +9,7 @@ namespace JumpKingHttpCommandBroker
     public sealed class LocalCommandHttpServer
     {
         private readonly CommandQueueRegistry _registry;
-        private readonly StateSnapshotRegistry _states;
+        private readonly StateProviderRegistry _states;
         private readonly int _port;
         private readonly object _sync = new object();
         private HttpListener _listener;
@@ -17,13 +17,13 @@ namespace JumpKingHttpCommandBroker
         private bool _running;
 
         public LocalCommandHttpServer(CommandQueueRegistry registry, int port)
-            : this(registry, StateSnapshotRegistry.Instance, port)
+            : this(registry, StateProviderRegistry.Instance, port)
         {
         }
 
         public LocalCommandHttpServer(
             CommandQueueRegistry registry,
-            StateSnapshotRegistry states,
+            StateProviderRegistry states,
             int port
         )
         {
@@ -137,16 +137,15 @@ namespace JumpKingHttpCommandBroker
             }
 
             string target;
-            string user;
-            string command;
+            IReadOnlyDictionary<string, string> parameters;
 
-            if (!TryReadCommand(context.Request, out target, out user, out command))
+            if (!TryReadCommand(context.Request, out target, out parameters))
             {
                 WriteText(context.Response, 400, "bad request");
                 return;
             }
 
-            if (!_registry.Enqueue(target, user, command))
+            if (!_registry.Enqueue(target, parameters))
             {
                 WriteText(context.Response, 400, "unknown target");
                 return;
@@ -171,7 +170,7 @@ namespace JumpKingHttpCommandBroker
                 return;
             }
 
-            if (!_registry.IsRegistered(target))
+            if (!_states.IsRegistered(target))
             {
                 WriteText(context.Response, 404, "unknown target");
                 return;
@@ -208,14 +207,29 @@ namespace JumpKingHttpCommandBroker
         private static bool TryReadCommand(
             HttpListenerRequest request,
             out string target,
-            out string user,
-            out string command
+            out IReadOnlyDictionary<string, string> parameters
         )
         {
             target = request.QueryString["target"];
-            user = request.QueryString["user"];
-            command = request.QueryString["command"];
-            return !string.IsNullOrWhiteSpace(target) && !string.IsNullOrWhiteSpace(command);
+            var values = new Dictionary<string, string>(
+                StringComparer.OrdinalIgnoreCase
+            );
+
+            string[] keys = request.QueryString.AllKeys;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string key = keys[i];
+                if (string.IsNullOrWhiteSpace(key) ||
+                    string.Equals(key, "target", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                values[key] = request.QueryString[key] ?? string.Empty;
+            }
+
+            parameters = values;
+            return !string.IsNullOrWhiteSpace(target) && values.Count > 0;
         }
 
         private static string BuildStatesJson(

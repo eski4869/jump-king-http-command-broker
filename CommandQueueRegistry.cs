@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 
 namespace JumpKingHttpCommandBroker
 {
@@ -8,8 +9,13 @@ namespace JumpKingHttpCommandBroker
     {
         public static readonly CommandQueueRegistry Instance = new CommandQueueRegistry();
 
-        private readonly ConcurrentDictionary<string, ConcurrentQueue<QueuedCommand>> _queues =
-            new ConcurrentDictionary<string, ConcurrentQueue<QueuedCommand>>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<
+            string,
+            ConcurrentQueue<IReadOnlyDictionary<string, string>>
+        > _queues = new ConcurrentDictionary<
+            string,
+            ConcurrentQueue<IReadOnlyDictionary<string, string>>
+        >(StringComparer.OrdinalIgnoreCase);
 
         private CommandQueueRegistry()
         {
@@ -22,58 +28,59 @@ namespace JumpKingHttpCommandBroker
                 return false;
             }
 
-            return _queues.TryAdd(target, new ConcurrentQueue<QueuedCommand>());
+            return _queues.TryAdd(
+                target,
+                new ConcurrentQueue<IReadOnlyDictionary<string, string>>()
+            );
         }
 
-        public bool Enqueue(string target, string command)
+        public bool Enqueue(
+            string target,
+            IReadOnlyDictionary<string, string> parameters
+        )
         {
-            return Enqueue(target, null, command);
-        }
-
-        public bool Enqueue(string target, string user, string command)
-        {
-            ConcurrentQueue<QueuedCommand> queue;
+            ConcurrentQueue<IReadOnlyDictionary<string, string>> queue;
 
             if (string.IsNullOrWhiteSpace(target) ||
-                string.IsNullOrWhiteSpace(command) ||
+                parameters == null ||
+                parameters.Count == 0 ||
                 !_queues.TryGetValue(target, out queue))
             {
                 return false;
             }
 
-            queue.Enqueue(new QueuedCommand(NormalizeUser(user), command));
-            return true;
-        }
-
-        public bool TryDequeue(string target, out string command)
-        {
-            string user;
-            return TryDequeue(target, out user, out command);
-        }
-
-        public bool TryDequeue(string target, out string user, out string command)
-        {
-            user = null;
-            command = null;
-
-            ConcurrentQueue<QueuedCommand> queue;
-            QueuedCommand queuedCommand;
-
-            if (string.IsNullOrWhiteSpace(target) ||
-                !_queues.TryGetValue(target, out queue) ||
-                !queue.TryDequeue(out queuedCommand))
+            IReadOnlyDictionary<string, string> copy = CopyParameters(parameters);
+            if (copy.Count == 0)
             {
                 return false;
             }
 
-            user = queuedCommand.User;
-            command = queuedCommand.Command;
+            queue.Enqueue(copy);
+            return true;
+        }
+
+        public bool TryDequeue(
+            string target,
+            out IReadOnlyDictionary<string, string> parameters
+        )
+        {
+            parameters = null;
+
+            ConcurrentQueue<IReadOnlyDictionary<string, string>> queue;
+
+            if (string.IsNullOrWhiteSpace(target) ||
+                !_queues.TryGetValue(target, out queue) ||
+                !queue.TryDequeue(out parameters))
+            {
+                return false;
+            }
+
             return true;
         }
 
         public int GetCount(string target)
         {
-            ConcurrentQueue<QueuedCommand> queue;
+            ConcurrentQueue<IReadOnlyDictionary<string, string>> queue;
             return !string.IsNullOrWhiteSpace(target) && _queues.TryGetValue(target, out queue)
                 ? queue.Count
                 : -1;
@@ -91,21 +98,25 @@ namespace JumpKingHttpCommandBroker
             return targets.ToArray();
         }
 
-        private static string NormalizeUser(string user)
+        private static IReadOnlyDictionary<string, string> CopyParameters(
+            IReadOnlyDictionary<string, string> parameters
+        )
         {
-            return string.IsNullOrWhiteSpace(user) ? null : user.Trim();
-        }
+            var copy = new Dictionary<string, string>(
+                StringComparer.OrdinalIgnoreCase
+            );
 
-        private sealed class QueuedCommand
-        {
-            public QueuedCommand(string user, string command)
+            foreach (KeyValuePair<string, string> parameter in parameters)
             {
-                User = user;
-                Command = command;
+                if (string.IsNullOrWhiteSpace(parameter.Key))
+                {
+                    continue;
+                }
+
+                copy[parameter.Key] = parameter.Value ?? string.Empty;
             }
 
-            public string User { get; private set; }
-            public string Command { get; private set; }
+            return new ReadOnlyDictionary<string, string>(copy);
         }
     }
 }

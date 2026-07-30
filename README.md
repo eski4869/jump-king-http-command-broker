@@ -2,73 +2,39 @@
 
 JumpKingHttpCommandBroker is a local HTTP command and state broker for Jump King mods.
 
-It listens on `127.0.0.1:8081`. External tools such as Streamer.bot can send commands to registered mod targets and read the latest JSON state published by those mods.
+It listens on `127.0.0.1:8081`. External tools such as Streamer.bot send requests to registered targets. The broker interprets only `target`; every other query parameter is copied into an immutable dictionary and queued unchanged for the target mod.
 
-The HTTP server never executes game-specific behavior. Commands are queued for mods to consume on the game thread, and states are immutable snapshots previously published from the game thread.
+The HTTP thread never calls Jump King gameplay code. Target mods dequeue requests and execute them on the game thread.
 
 ## Endpoints
 
 | Endpoint | Description |
 | --- | --- |
-| `GET /command?target=...&command=...&user=...` | Queue a command for a registered target. `user` is optional. |
+| `GET /command?target=...&...` | Queue parameters for a registered target. At least one non-`target` parameter is required. |
 | `GET /targets` | List registered targets. |
-| `GET /states` | Return all published states as JSON. |
-| `GET /states?target=...` | Return the latest state for one target. |
+| `GET /states` | Invoke every registered state provider and return the results as JSON. |
+| `GET /states?target=...` | Invoke one registered state provider and return its JSON. |
 
 All responses include `Cache-Control: no-store`.
 
-### Send a Command
+## Commands
 
 ```text
 http://127.0.0.1:8081/command?target=super_saiyan&command=activate
-```
-
-The optional `user` value is delivered without interpretation:
-
-```text
 http://127.0.0.1:8081/command?target=radio_control&user=alice&command=jr35
+http://127.0.0.1:8081/command?target=keyed_save_states&command=save&key=slot-a&user=alice
 ```
 
-### Read All States
-
-```text
-http://127.0.0.1:8081/states
-```
-
-```json
-{
-  "radio_control": {
-    "enabled": true,
-    "debug": false
-  },
-  "super_saiyan": {
-    "aura_active": true,
-    "kamehameha_active": false
-  }
-}
-```
-
-### Read One State
-
-```text
-http://127.0.0.1:8081/states?target=super_saiyan
-```
-
-```json
-{
-  "aura_active": true,
-  "kamehameha_active": false
-}
-```
+`command`, `user`, and `key` are examples of target-owned parameters. They are not defined or validated by the broker.
 
 ## Responses
 
 | Status | Body | Meaning |
 | --- | --- | --- |
 | `200` | text or JSON | Targets or state returned. |
-| `202` | `queued` | Command queued. |
-| `204` | empty | Target registered but no state published. |
-| `400` | `bad request` | Required parameter missing or empty. |
+| `202` | `queued` | Request accepted by the target queue. |
+| `204` | empty | State provider returned no state. |
+| `400` | `bad request` | `target` or all target-owned parameters are missing. |
 | `400` | `unknown target` | Command target not registered. |
 | `404` | `unknown target` | State target not registered. |
 | `404` | `not found` | Unsupported path. |
@@ -76,58 +42,41 @@ http://127.0.0.1:8081/states?target=super_saiyan
 
 ## Usage From Another Mod
 
-Register the target before receiving commands or publishing state.
+Register one target during initialization:
 
 ```csharp
 private const string Target = "super_saiyan";
 
-public void Start()
-{
-    CommandQueueRegistry.Instance.Register(Target);
-}
+CommandQueueRegistry.Instance.Register(Target);
 ```
 
-Consume commands on the game thread.
+Consume at most the amount of work the target mod deliberately accepts during one game frame:
 
 ```csharp
-public void Update()
+IReadOnlyDictionary<string, string> parameters;
+
+if (CommandQueueRegistry.Instance.TryDequeue(Target, out parameters))
 {
     string command;
-
-    if (CommandQueueRegistry.Instance.TryDequeue(Target, out command))
+    if (parameters.TryGetValue("command", out command))
     {
         StartCommand(command);
     }
 }
 ```
 
-Targets that need the optional user value can use the compatible overload:
+The queued dictionary is a case-insensitive immutable copy. Mutating the original input after `Enqueue` cannot change queued work.
+
+State is produced by the target mod when requested:
 
 ```csharp
-string user;
-string command;
-
-if (CommandQueueRegistry.Instance.TryDequeue(Target, out user, out command))
-{
-    RouteCommand(user, command);
-}
-```
-
-Publish a valid JSON snapshot from the game thread whenever the exposed state changes.
-
-```csharp
-StateSnapshotRegistry.Instance.Publish(
+StateProviderRegistry.Instance.Register(
     Target,
-    "{\"aura_active\":true,\"kamehameha_active\":false}"
+    delegate { return "{\"aura_active\":true}"; }
 );
 ```
 
-Clear a state that should no longer be exposed.
+The provider runs on the HTTP thread. It must only serialize thread-safe,
+target-owned state and must not call Jump King gameplay APIs.
 
-```csharp
-StateSnapshotRegistry.Instance.Clear(Target);
-```
-
-The broker does not interpret state fields or command strings. Their meaning remains owned by the target mod.
-
-See [Jump King HTTP Command Broker Protocol](COMMAND_BROKER_PROTOCOL.md) for the complete protocol.
+See [Jump King HTTP Command Broker Protocol](COMMAND_BROKER_PROTOCOL.md) for the complete contract.
